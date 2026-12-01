@@ -10,7 +10,7 @@
   "synthetic_event_times_recomputed_s": [
     5.050000000000001
   ],
-  "main_tex_sha256": "cb0ff8b218302d8b6fe2320e71acd8cf28f0d49705c0730b87935d52e8419f44",
-  "main_pdf_sha256": "47ec92909f63affefea7e37df4c1e7b9643eea59968887fbf1aa70cbc07b1614",
+  "main_tex_sha256": "d80940ec8584113458d52620d26711aa1597556a40d899f7d18c4f6a7eae4312",
+  "main_pdf_sha256": "dd3680846f5bd13f173f3977e062c0edf3884e141f3a1a831832a0690fa92e2f",
   "note": "Numerical/structural checks supplement visual page inspection. Existing physical test results are identified separately; this report update does not rerun those trials."
 }
