@@ -1,4 +1,3 @@
-"""Record a physical run and make a palette-optimized GIF for the README."""
 import argparse
 import json
 from pathlib import Path
