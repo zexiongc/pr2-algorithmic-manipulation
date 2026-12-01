@@ -1,0 +1,498 @@
+% Self-contained Overleaf project: upload ZIP, select main.tex, use pdfLaTeX.
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{graphicx,booktabs,array}
+\usepackage{algorithm,algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert#1\right\rVert}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\clip}{\operatorname{clip}}
+\newcommand{\sat}{\operatorname{sat}}
+\newcommand{\Log}{\operatorname{Log}}
+\input{data/metrics.tex}
+\title{An Integrated PR2 Manipulation Stack:\\Online Point Clouds, Friction-Constrained Grasping,\\Bi-RRT, Predictive Control, and Slip Monitoring}
+\author{\IEEEauthorblockN{Project Technical Report}
+\IEEEauthorblockA{PR2 Algorithmic Manipulation in MuJoCo\\Independent educational integration of EECS 465 topics\\Updated November 30, 2026}}
+\begin{document}
+\maketitle
+\begin{abstract}
+This report describes an implemented perception--planning--control system that relocates and reorients grasp-sized convex objects with the PR2 left arm. Rendered RGB-D observations provide point clouds, local surface normals, grasp candidates, and online object-pose estimates. Linear programs screen sampled contacts for friction-constrained quasi-static load support. Endpoint inverse kinematics and joint-space bidirectional RRT plan every arm movement, including visual corrections. A constrained inverse-dynamics model predictive controller replaces arm PD tracking, while a separate contact-force loop controls the jaws. A hand-relative error-state Kalman filter reduces pose noise and supports a persistent innovation-based suspected-slip detector. Four retained shape-family trials satisfy physical placement criteria. A separate recorded execution finishes with 1.71 mm planar error and $0.43^{\circ}$ orientation error after a visual correction. An isolated seven-joint tracking trace yields $1.72\times10^{-5}$ rad RMSE; a controlled synthetic pose trace reduces per-component position RMSE from 1.005 to 0.340 mm. Computation, capture-time latency, rendering overhead, model assumptions, and limitations are reported separately. The contribution is an inspectable integration of algorithmic robotics concepts, rather than a general unseen-object manipulation guarantee.
+\end{abstract}
+\begin{IEEEkeywords}
+robotic manipulation, point clouds, friction cones, bidirectional RRT, model predictive control, Kalman filtering, slip detection
+\end{IEEEkeywords}
+
+\section{Introduction and Educational Motivation}
+Robotic manipulation requires algorithms to share representations, timing, and failure conditions. A feasible grasp does not necessarily admit a collision-free arm trajectory; a feasible nominal trajectory can still lose its object through slip. This project connects perception, grasp optimization, motion planning, estimation, and control in one physically simulated task.
+
+The educational motivation is the University of Michigan's EECS 465/ROB 422 course, whose published overview includes optimization, planning, uncertainty, state estimation, and point-cloud processing~\cite{course}. Table~\ref{tab:topics} maps those themes to concrete interfaces. This is an independent learning project, not an official course release, an endorsement, or a distribution of course assignments. It integrates selected course themes; it does not implement every course topic.
+
+The current stack extends the original cylinder demonstration with procedural shapes, online perception, all-stage joint planning, MPC, and attachment monitoring. Earlier cylinder-only PD timings and Cartesian-path results are historical and are not used as current benchmarks.
+
+The system's main engineering properties are: (1) geometry-derived grasp candidates with explicit load assumptions; (2) Bi-RRT for every arm connection; (3) bounded predictive joint control separated from gripper force control; and (4) camera-timestamp-aware estimation and diagnostic slip monitoring. The task is executed through contact dynamics, without runtime object welds or pose resets. Figure~\ref{fig:architecture} shows the interfaces.
+
+\begin{table}[t]
+\caption{Algorithmic robotics concepts integrated in this project}
+\label{tab:topics}\centering\small
+\begin{tabular}{@{}p{.30\columnwidth}p{.65\columnwidth}@{}}\toprule
+Concept & Implemented role \\\midrule
+Point-cloud processing & RGB-D unprojection, normals, registration, support planes \\
+Convex optimization & Grasp load-support LPs and MPC QPs \\
+Motion planning & Endpoint IK and collision-checked joint-space Bi-RRT \\
+Uncertainty and filtering & Hand-relative pose covariance and error-state EKF \\
+Feedback control & Arm inverse-dynamics MPC and jaw force PI \\
+System design & Asynchronous perception, staged executive, guards and telemetry \\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]\centering
+\includegraphics[width=\textwidth]{architecture.pdf}
+\caption{Implemented architecture. Perception and load screening run asynchronously. The executive converts observed task goals to joint-space plans; the servo tracks timed references. Scratch-state attachment prediction is distinct from the physical free object. The fast control loop uses joint and contact measurements; delayed visual observations update attachment estimates and endpoint corrections.}
+\label{fig:architecture}
+\end{figure*}
+
+\section{Task, Physical Model, and Timing}
+\subsection{State and task objective}
+Let $q\in\R^7$ and $v\in\R^7$ denote left-arm angles and velocities, $T_{WH}\in SE(3)$ the hand pose in the world frame, mapping hand coordinates into world coordinates, and $T_{WO}$ the analogous object pose. Let $p_O,R_O$ be the object's center and orientation. The object begins with its long axis near world $-y$ on a table at $z=0.70$ m. The nominal initial planar center is $(0.48,0.02)$ m and the target is $(0.36,0.32)$ m, a 0.323 m planar displacement.
+
+The task is to establish a physical bilateral grasp, lift the object approximately 0.21 m, bring its long axis upright, align its observable yaw with a commanded target (default $90^{\circ}$), lower it, and release it. The desired upright center is
+\begin{equation}
+ p_O^*=(x^*,y^*,0.70+h_O)^\mathsf T,\quad R_O^*=R_z(\psi^*),
+\end{equation}
+where $h_O$ is the appropriate upright half-height. Commands expose both target position and yaw.
+
+Orientation error respects the task's geometric symmetries:
+\begin{equation}
+ e_R=\min_{S\in\mathcal S}\norm{\Log(R_O^\mathsf T R_O^*S)}_2.
+ \label{eq:rotation_metric}
+\end{equation}
+For the supported noncircular families, the implementation uses the applicable half-turn yaw equivalence. The stretched hexagonal prism does not have regular-hexagon $60^{\circ}$ symmetry. For the uniform cylinder baseline, only its directed axis tilt is scored; axial spin is unobservable.
+
+\subsection{Procedural objects and scene assumptions}
+The generator samples a cuboid, mildly tapered box, hexagonal prism, or elliptic prism, including dimensions, mass, and color. The elliptic prism is a 24-facet convex mesh; mesh winding is made consistent for contact simulation. The cylinder remains an explicit baseline. Noncircular family dimensions span approximately 56--62 mm by 58--64 mm by 80--92 mm, with mass 0.13--0.16 kg. Shapes have stable flat end faces and fit the PR2 grasp workspace. This is a small procedural library, not a downloaded household-object dataset.
+
+The PR2 model is adapted from the Apache-2.0-licensed upstream model~\cite{pr2}. The base is fixed, and torso and unused right-arm posture are constrained. Box finger pads supply contact; linked tip joints approximate the parallel jaw mechanism. Robot/table and carried-object interactions are checked, but robot self-contact is disabled because adjacent vendor proxies overlap. This is not general whole-body collision avoidance.
+
+MuJoCo integrates the articulated robot, a free object, gravity, and soft contact~\cite{mujoco}. With generalized velocity $\dot x$, its dynamics can be summarized as
+\begin{equation}
+ M(x)\ddot x+b(x,\dot x)=B\tau+J_c^\mathsf T\lambda_c+\tau_{\rm passive}.
+ \label{eq:dynamics}
+\end{equation}
+The controller does not assign the executing arm or object trajectory to simulator state. Initialization and scratch-state collision queries are distinct from execution. Ground-truth object poses are retained for physical acceptance and evaluation; simulator geometry and mass/friction priors are available to collision checking and load analysis. Thus the stack is not a fully model-free or ground-truth-free robotics system.
+
+\begin{table}[t]\centering\small
+\caption{Runtime configuration and nominal limits}\label{tab:config}
+\begin{tabular}{@{}p{.47\columnwidth}p{.47\columnwidth}@{}}\toprule
+Quantity & Setting \\\midrule
+Physics / torque-map period & 1 ms / 1 ms \\
+MPC period / horizon & 10 ms / 20 steps (0.2 s) \\
+Generic-object RGB-D size & $640\times480$ pixels per virtual view \\
+Snapshot submission interval & 0.5 simulated seconds \\
+Planning clearance / edge increment & 1 mm / 0.025 rad \\
+RRT extension / iteration budget & 0.3 rad / 1800 \\
+Sliding friction / soft torsion & 0.8 / 0.02 m \\
+Jaw force target range & 6--8 N per jaw \\
+Arm torque / velocity bounds & 150 N\,m / 1 rad/s \\
+MPC net acceleration bound & 8 rad/s$^2$ \\
+Pregrasp hold / nominal lift & 2 s / 0.21 m \\
+Default displayed playback & $0.6\times$ simulation time \\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Timing and ownership}
+The task executive follows observe, approach, pregrasp pause, contact, lift, transfer/reorientation, placement, release, and retreat. A separate worker owns its OpenGL contexts, observer model, and visual tracker. Snapshots copy physical state plus matching capture-time hand pose, jaw angles, and normal forces. A bounded latest-snapshot queue discards obsolete jobs instead of accumulating delay. Observation epochs distinguish search, held, released, and subsequent grasps.
+
+Camera completion time is not capture time. Planning consumes accepted pose observations and checks their source age. Missing or gated images cannot become fresh measurements merely because the filter predicts forward. A stale image pauses the trajectory reference while the controller holds; invalid estimates, lost bilateral contact, excessive tracking error, unstable dynamics, or table penetration can stop execution. The viewer's slowdown and video playback rate do not change physics, control, or task timing.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=\textwidth]{sequence.jpg}
+\caption{Six states from one current-stack recorded execution, random-family seed 4179554139. Images are extracted from that run's animation, not assembled from different successful trials. The right inset in each frame magnifies the physically simulated object for presentation. The translucent goal and shifted cloud/cone overlay are diagnostic renderings and are excluded from the RGB-D observation images.}
+\label{fig:sequence}
+\end{figure*}
+
+\section{Online Point-Cloud Processing}
+\subsection{Reconstruction and contact normals}
+MuJoCo supplies RGB, metric camera-$z$ depth, and geometry segmentation. Pixel centers are unprojected with camera intrinsics $K$:
+\begin{equation}
+ p_C=d(u,v)K^{-1}(u+\tfrac12,v+\tfrac12,1)^\mathsf T,
+ \quad p_W=R_{WC}p_C+t_{WC}.
+ \label{eq:unproject}
+\end{equation}
+The camera convention is right/down/forward; its transform accounts for the renderer's frame. Invalid depths and non-object pixels are rejected. The main view and two virtual side views are fused, then voxel-averaged. These virtual views are not physically actuated or checked for sensor-placement feasibility. Simulator segmentation avoids a separate learned detector.
+
+For point $p_i$ with neighborhood $\mathcal N_i$, local PCA uses
+\begin{equation}
+ C_i=\frac1{|\mathcal N_i|}\sum_{j\in\mathcal N_i}
+ (p_j-\bar p_i)(p_j-\bar p_i)^\mathsf T.
+\end{equation}
+The smallest-eigenvalue eigenvector is a local surface normal. Patch curvature/planarity reject unreliable edges, and normals are oriented outward relative to an interior center proxy. The grasp analyzer uses the fused bounding-box midpoint as a COM proxy under a convex, approximately uniform-density assumption. It does not infer actual mass distribution or friction from depth.
+
+\subsection{Pose tracking and partial visibility}
+Initial pose estimation identifies reliable flat-cap normals near the known lying-axis prior, estimates side directions, and measures support extents in the resulting frame. This prior resolves ambiguous frames for these elongated objects; the method is not semantic pose estimation for arbitrary unseen items.
+
+During carrying, trimmed point-to-point ICP registers the stored reference cloud to current visible points, initialized using measured hand motion. Correspondences outside a trimmed distance threshold are excluded, and a small SVD rigid fit updates the transform. Residual and overlap checks gate registration. Reference/observed subsampling bounds matching cost.
+
+Partial planar visibility can leave translation underconstrained. For observed outward normal $n$, point $p$ on a supporting face, rotated reference points $Rq$, and object center $c$, the convex support relation is
+\begin{equation}
+ n^\mathsf T c=n^\mathsf T p-\max_q n^\mathsf T Rq.
+ \label{eq:support}
+\end{equation}
+Observed planes refine translation, while the motion prior retains directions not constrained by visible support planes. A point-derived elliptical cross-section model can additionally refine yaw when the section is sufficiently anisotropic and fitting quality is acceptable. A nearly circular section cannot reliably reveal spin.
+
+\subsection{Online updates versus simulator knowledge}
+Search frames repeat cloud reconstruction, pose estimation, and finite grasp screening. Held/released frames update registration, pose, and load estimates without repeating the full contact-pair search. Measured attachment changes are exposed to later planning. The filtered posterior is not recycled as the next ICP seed; accepted raw registration maintains the tracker prior. Encoder initialization still correlates the measurement with hand motion, so subsequent covariance assumptions remain approximate.
+
+Geometry perception consumes clouds rather than analytic object contact coordinates. Nevertheless, segmentation, camera calibration, table height, mass, friction, initial pose convention, and model-based collision geometry remain known. The present result demonstrates perception-driven geometry processing within a constrained task family, not zero-shot manipulation of unrestricted unknown objects.
+
+\section{Friction-Constrained Grasp Optimization}
+\subsection{Candidate construction}
+Reliable opposing surface patches supply contact locations $p_1,p_2$ and inward normals $n_1,n_2$. Let $d=(p_2-p_1)/\norm{p_2-p_1}$ and $\phi=\arctan\mu$. The antipodal angular test is
+\begin{equation}
+ n_1^\mathsf T d\geq\cos\phi,\qquad
+ n_2^\mathsf T(-d)\geq\cos\phi.
+\end{equation}
+Additional screening limits opening width, pinch inclination, patch quality, and approximate finger/table clearance. A downward approach direction is projected perpendicular to the pinch direction. The pad center and hand tool offset define a desired grasp pose.
+
+The online budget is 48 evaluated contact pairs, selected using geometric quality and spatial diversity. Candidate generation is a finite heuristic search. Final ranking considers required load, COM lever arm, and angular margin; robot IK and full environment checks are applied afterward by the executive. The first analytical candidate need not be the first task-feasible one.
+
+\subsection{Finite-force wrench balance}
+With orthonormal tangents $t_{i1},t_{i2}$, a Coulomb contact satisfies
+\begin{equation}
+ f_{n,i}\geq0,\qquad\norm{f_{t,i}}_2\leq\mu f_{n,i}.
+\end{equation}
+Sixteen tangent samples $\varphi_k=2\pi k/16$ define inscribed sliding directions. For torsion sign $\sigma\in\{-1,1\}$,
+\begin{align}
+ d_{ik}&=n_i+\mu(\cos\varphi_k t_{i1}+\sin\varphi_k t_{i2}),\\
+ w_{ik\sigma}&=\begin{bmatrix}d_{ik}\\(p_i-c)\times d_{ik}+\sigma\nu n_i\end{bmatrix},
+\end{align}
+where $c$ is the COM proxy and $\nu=0.02$ m bounds soft-contact torsion per normal force. Nonnegative weights $\lambda$ combine these generators into $A\lambda$. For each sampled orientation, solve
+\begin{align}
+ \min_{\lambda,\rho}\quad&\rho \nonumber\\
+ \text{subject to}\quad&A\lambda=(0,0,mg,0,0,0)^\mathsf T,\nonumber\\
+ &N_i\lambda\leq\rho\quad (i=1,2),\nonumber\\
+ &\lambda\geq0,\quad0\leq\rho\leq8\ \mathrm N.
+ \label{eq:lp}
+\end{align}
+Here $N_i$ sums the weights owned by contact $i$, giving its normal force. There are 64 generator weights and one epigraph variable. SciPy/HiGHS solves the LPs. Nine world-$x$ roll angles from 0 to $-90^{\circ}$ test gravity support, with score
+\begin{equation}
+ \rho_g=\max_{\ell=0,\ldots,8}\rho_{g,\ell}^*,\qquad
+ F_g^*=\max(6,2.5\rho_g)\ \mathrm N.
+\end{equation}
+The force target must stay within 8 N. Values within the same 0.01 N ranking bin prefer a smaller COM lever arm, then a larger angular margin. Up to $48\times9=432$ LPs may be considered before early infeasibility rejection.
+
+Equation~\eqref{eq:lp} checks quasi-static load support, not arbitrary-wrench force closure. The sliding polygon is inscribed, but independent sliding/torsion bounds do not exactly reproduce MuJoCo's coupled elliptic friction model. Inertial forces, friction uncertainty, and loads along unconstrained Bi-RRT paths are not exhaustively covered by the nine orientations. Physical contact feedback and execution guards therefore remain necessary.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=\textwidth]{grasp.pdf}
+\caption{Selected-contact geometry and force scale for the recorded elliptic-prism execution. (a) World-$xy$ projection of cones constructed from the logged cloud contacts and normals; this is a force-direction schematic, not a force-closure certificate. (b) The centered-pinch scale $mg/(2\mu)$ is illustrative; the horizontal LP line is the selected grasp's actual worst sampled load score at $\mu=0.8$, not its response over varying friction.}
+\label{fig:grasp}
+\end{figure*}
+
+\section{All-Stage Joint-Space Planning}
+\subsection{Endpoint inverse kinematics}
+For desired hand pose $(p_H^*,R_H^*)$, damped least-squares IK uses
+\begin{equation}
+ \Delta q=J^\mathsf T(JJ^\mathsf T+\eta^2I)^{-1}e,\qquad\eta=0.025.
+\end{equation}
+Multistart attempts and continuous-angle unwrapping improve endpoint discovery. Acceptance requires position error below 1 mm and rotation error below 0.015 rad. IK converts task endpoints into goal joint states; it is not repeatedly applied to Cartesian waypoints along the planned motion.
+
+For a measured attachment $T_{HO}=T_{WH}^{-1}T_{WO}$, an object goal gives
+\begin{equation}
+ R_H^*=R_O^*R_{HO}^\mathsf T,\qquad
+ p_H^*=p_O^*-R_H^*p_{HO}.
+ \label{eq:hand_goal}
+\end{equation}
+The attachment predicts collision geometry in scratch state only; visual updates refresh it for subsequent plans.
+
+\subsection{Bi-RRT connections and collision checks}
+Two trees grow from current $q$ and goal $q^*$, alternating extensions and greedy checked connections. The implementation uses a 0.3 rad Euclidean extension, 25\% bias to the opposite root, and an 1800-iteration budget~\cite{rrt}. Joint-space edges are sampled at a maximum component increment of approximately 0.025 rad, and up to 100 checked shortcuts shorten the result.
+
+Every arm motion uses this search: home--pregrasp, pregrasp--grasp, grasp--lift, lift--upright preplace, optional visual corrections, preplace--place, and place--retreat. No Cartesian path constraint, pose-checkpoint interpolation, direct-planning bypass, or reversed Cartesian placement branch is retained. In open space the searched path can still reduce to two joint knots; that does not mean IK supplied the intermediate trajectory or that Bi-RRT was bypassed.
+
+Validity tests check joint ranges, robot/table clearance, unintended robot/object contact, and predicted carried-object/table interaction. Pad contact and shallow support contact are intentional exceptions. These are sampled geometric checks with a simplified self-collision model, not continuous swept-volume or probabilistic safety certificates. The method is not Bi-RRT* and does not claim global optimality.
+
+\subsection{Checked time parameterization}
+Cumulative joint-space length assigns normalized knots $u\in[0,1]$. A clamped cubic spline provides zero endpoint velocity. Its duration is
+\begin{equation}
+ T=\max\left(T_{\rm req},\frac{\max|q'(u)|}{0.45},
+ \sqrt{\frac{\max|q''(u)|}{0.65}}\right),
+\end{equation}
+using a finite validation grid. At least 150 samples check the resulting spline for collisions. If the spline cuts an invalid corner, checked path edges instead use
+\begin{equation}
+ q(u)=q_a+(10u^3-15u^4+6u^5)(q_b-q_a).
+\end{equation}
+For edge $i$ with $\delta_i=\norm{q_{i+1}-q_i}_\infty$, the fallback timing includes both speed and acceleration:
+\begin{equation}
+ T_i\geq\max\left(T_{{\rm req},i},\frac{1.875\delta_i}{0.4},
+ \sqrt{\frac{(10/\sqrt3)\delta_i}{0.65}}\right).
+\end{equation}
+The acceleration term prevents tiny RRT edges from producing sharp, short-duration accelerations. Each quintic edge stops at its endpoint. Spline extrema and collision checks remain discretized.
+
+\section{Predictive Arm Control and Gripper Forces}
+\subsection{Prediction model and quadratic objective}
+The arm controller is a constrained inverse-dynamics MPC, replacing the earlier PD arm tracker. At each 10 ms solve, it predicts joint positions and velocities using net acceleration $a_j$:
+\begin{align}
+ q_{j+1}&=q_j+h v_j+\tfrac12h^2a_j,\\
+ v_{j+1}&=v_j+h a_j,\quad h=0.01\ \mathrm s.
+ \label{eq:prediction}
+\end{align}
+Future timed-trajectory samples provide $q_{r,j},v_{r,j}$. With $x_j=(q_j,v_j)$ and $e_{x,j}=x_j-x_{r,j}$, the implemented objective is
+\begin{align}
+ \min_{a_{0:N-1}}\ &\sum_{j=1}^N\big[
+ \norm{q_j-q_{r,j}}_Q^2+\norm{v_j-v_{r,j}}_{Q_v}^2\nonumber\\
+ &+\norm{a_{j-1}}_{R_a}^2+\norm{a_{j-1}-a_{j-2}}_{S_a}^2\big]
+ +\norm{e_{x,N}}_P^2,
+ \label{eq:mpc_cost}
+\end{align}
+where $a_{-1}$ is the previously applied optimized acceleration. Settings are $N=20$, $Q=10^4I$, $Q_v=20I$, $R_a=0.03I$, and $S_a=0.005I$. The terminal $P$ comes from the discrete Riccati equation for the double-integrator model. These are model-specific empirical weights, not gains identified from a hardware experiment.
+
+Condensing Eq.~\eqref{eq:prediction} leaves 140 acceleration variables and 560 two-sided constraint rows. OSQP solves the convex QP with a fixed sparse constraint pattern and warm starts~\cite{osqp}. Predicted bounds are
+\begin{equation}
+ q_{\min}\leq q_j\leq q_{\max},\quad |v_j|\leq1,\quad|a_j|\leq8,
+\end{equation}
+with units rad, rad/s, and rad/s$^2$. Torque constraints use the current arm inertia block and effective bias:
+\begin{equation}
+ |M_{aa}(a_j-\hat d)+b_a|\leq150\ \mathrm{N\,m}.
+ \label{eq:torque_constraint}
+\end{equation}
+Within one QP, $M_{aa},b_a,\hat d$ are frozen; they refresh at the next solve. The solver uses absolute/relative tolerances $10^{-5}$ and a 3000-iteration cap. Independent numeric checks verify predicted constraint feasibility after solving; failure stops execution instead of silently switching to PD.
+
+\subsection{Torque realization and disturbance compensation}
+At the 1 kHz physics step, the first optimized acceleration is mapped through refreshed dynamics:
+\begin{equation}
+ \tau_a=\sat_{150}\big[M_{aa}(q)(a_0-\hat d)+b_a(q,v)\big],
+\end{equation}
+where $b_a$ includes bias minus modeled passive forces. Slowly varying acceleration mismatch updates a bounded disturbance estimate:
+\begin{equation}
+ \hat d\leftarrow\clip\left(\hat d+0.05\left[
+ \frac{v-v_{\rm prev}}{\Delta t}-a_{\rm prev}\right],-30,30\right).
+\end{equation}
+The prediction horizon previews the reference, rather than optimizing only against the current setpoint. During a camera wait, the reference freezes and the arm remains actively controlled. This is a local inverse-dynamics joint MPC, not nonlinear whole-robot contact MPC. Collision constraints are not embedded in the QP, and no formal closed-loop contact stability or recursive-feasibility proof is claimed.
+
+\subsection{Independent gripper contact-force loop}
+For each jaw, positive pad/object normal forces are summed and low-pass filtered:
+\begin{align}
+ \bar F_i[k]&=\bar F_i[k-1]+0.04(F_i[k]-\bar F_i[k-1]),\\
+ I_i[k]&=\clip(I_i[k-1]+(F_g^*-\bar F_i[k])\Delta t,-3,3).
+\end{align}
+The closing torque is
+\begin{equation}
+ \begin{aligned}
+ \tau_{g,i}=\sat_2\big[&-0.09\{F_g^*+0.35(F_g^*-\bar F_i)\\
+ &+0.25I_i\}-0.15\dot\theta_i\big].
+\end{aligned}
+\end{equation}
+The 0.09 m lever arm is an approximate force-to-torque map. Opening uses a separate position/damping servo. Consequently, replacing arm PD does not mean every actuator in the system uses MPC. Bilateral measured contact is required before lifting; normal-force loss remains an independent guard. A slip alert alone does not increase commanded normal force.
+
+\section{Kalman Attachment Estimation and Slip Monitoring}
+\subsection{Hand-relative process and measurement model}
+During a no-slip grasp, attachment $T_{HO}$ is approximately constant even as the hand moves. The filter uses the error-state rotation framework~\cite{sola}, with a project-specific constant-attachment process. It stores nominal $(p_{HO},R_{HO})$ and six error coordinates $\delta x=(\delta p,\delta\theta)$. At capture time $t$, visual pose $z=(p_{WO},R_{WO})$ and the paired hand pose produce
+\begin{align}
+ z_p&=R_{WH}^\mathsf T(p_{WO}-p_{WH}),\\
+ z_R&=R_{WH}^\mathsf TR_{WO}.
+\end{align}
+Under the constant-attachment process, the error transition is identity:
+\begin{equation}
+ P^-=P^++Q\Delta t.
+\end{equation}
+The implementation uses process scales 0.4 mm and $0.25^{\circ}$ per square-root second. Measurement covariance has quality-dependent floors: position scale $\sqrt{(2\ {\rm mm})^2+e_{\rm reg}^2}$, nominal angular scale $1.5^{\circ}$ for an accepted section model or $2^{\circ}$ otherwise, and inflation for sparse clouds. These are conservative engineering heuristics, not a calibrated sensor likelihood.
+
+After symmetry canonicalization, the left-rotation innovation is
+\begin{equation}
+ r=\begin{bmatrix}z_p-\hat p^-\\\Log(z_R(\hat R^-)^\mathsf T)\end{bmatrix},\quad
+ y=Hr,\quad S=HP^-H^\mathsf T+V.
+ \label{eq:innovation}
+\end{equation}
+Here $\hat R^-$ is the predicted rotation, and $V$ is measurement covariance in observed hand-relative coordinates. For a noncircular object $H=I_6$. For a cylinder, a five-dimensional projection retains translation and two axis-tilt directions. Its angular innovation uses the shortest axis rotation on $S^2$, so arbitrary axial spin cannot contaminate tilt through an $SO(3)$ logarithm.
+
+The gain and correction are
+\begin{align}
+ K&=P^-H^\mathsf TS^{-1},\qquad\delta\hat x=Ky,\\
+ \hat p^+&=\hat p^-+\delta\hat p,\quad
+ \hat R^+=\exp([\delta\hat\theta]_\times)\hat R^-.
+\end{align}
+A Joseph covariance update and rotation-reset Jacobian maintain numerical consistency:
+\begin{equation}
+ P^+=J_r\big[(I-KH)P^-(I-KH)^\mathsf T+KVK^\mathsf T\big]J_r^\mathsf T.
+\end{equation}
+Covariance floors and separation of unobservable cylinder spin further stabilize the representation. Duplicate/out-of-order timestamps are rejected or skipped; rejected observations do not advance the accepted-camera timestamp. Release resets held-mode estimation, and a new grasp starts a new anchor.
+
+\subsection{Innovation-based detector}
+The filter innovation statistic is
+\begin{equation}
+ \epsilon_f=y^\mathsf TS^{-1}y.
+\end{equation}
+A separate fixed anchor is established after three accepted startup observations. Its residual compares the current raw relative pose to that anchor. The anchor covariance includes the stored covariance, current measurement covariance, and at most one second of process-noise growth. Its statistic $\epsilon_a$ prevents gradual attachment drift from being hidden by filter adaptation.
+
+An alert requires $\epsilon_a>\chi^2_{d,0.99}$, translation exceeding 4 mm or observable rotation exceeding $3^{\circ}$, and two consistent observations. Here $d=6$ normally and $d=5$ for a cylinder; the six-dimensional threshold is 16.812. Candidate observations must agree within 12 mm and $8^{\circ}$ under symmetry. An isolated very large filter innovation is gated using a 99.99\% reference threshold. Persistent coherent changes can relocalize the filter while retaining the old diagnostic anchor.
+
+The event is latched per grasp and deduplicated in the executive, so skipping an intermediate worker result cannot lose the alert. Force drops and jaw-angle changes are logged as supporting evidence. Because covariance is heuristic and ICP uses a hand-motion prior, chi-square thresholds are reference scores, not calibrated false-alarm probabilities. Persistent camera bias can mimic slip. Uniform-cylinder axial spin is not detectable from shape alone.
+
+\subsection{Response and endpoint correction}
+Default behavior logs suspected slip and continues the existing force guards and visual correction policy. The optional \texttt{--stop-on-slip} stops on a latched alert. There is no automatic force increase solely from NIS.
+
+Before lowering, fresh visual attachment estimates update Eq.~\eqref{eq:hand_goal}. If object orientation error exceeds $3^{\circ}$, the executive plans an additional endpoint IK/Bi-RRT motion, allowing up to three corrections. Correction holds the current observed object center while changing orientation; the later placement endpoint sets final position. This is endpoint replanning, not continuous Cartesian path following or MPC-level visual servoing.
+
+\begin{algorithm}[t]
+\caption{Integrated manipulation executive}\label{alg:system}
+\begin{algorithmic}[1]
+\Require Object seed, target $(x^*,y^*,\psi^*)$, scene priors
+\State Sample convex object; initialize free-object dynamics
+\State Start latest-snapshot RGB-D worker
+\State Observe cloud; estimate normals, frame, and contact pairs
+\State Rank contacts with nine-pose load-support LPs
+\State Select a task-feasible grasp using IK and collision checks
+\State \Call{Move}{pregrasp}; hold for 2 simulated seconds
+\State \Call{Move}{grasp}; close with measured-force PI
+\State Verify bilateral contact; initialize held-mode tracking
+\State \Call{Move}{lift}; refresh observed attachment
+\State \Call{Move}{upright preplace}
+\While{visual orientation error $>3^{\circ}$ and budget remains}
+  \State Update attachment; \Call{Move}{corrected endpoint}
+\EndWhile
+\State \Call{Move}{place}; open jaws; reset held-mode filter
+\State \Call{Move}{retreat}; settle physically
+\State Evaluate ground-truth pose, height, and residual speed
+\Function{Move}{endpoint}
+  \State Solve endpoint IK; search joint path with Bi-RRT
+  \State Smooth, time-scale, and verify the trajectory
+  \While{trajectory remains}
+    \State Consume accepted camera/attachment estimates
+    \State Gate stale data; log persistent slip events
+    \State Solve preview MPC at 100 Hz
+    \State Apply arm torques and jaw feedback at 1 kHz
+    \State Check contact, tracking, dynamics, and table guards
+  \EndWhile
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\section{Measured Evaluation}
+\subsection{Evidence sets and acceptance criteria}
+The report uses stored measurements rather than inventing new experiments for this document update. Three sets are distinguished: (A) four retained headless family trials with explicit family and seed 5; (B) a separate current-stack recorded random-family execution with seed 4179554139; and (C) isolated joint-tracking and controlled synthetic pose traces. The four-family measurements predate release-only cleanup and presentation changes. The recorded execution uses the released implementation. Included data and SHA-256 manifests identify their provenance.
+
+A physical placement passes only if planar error is below 20 mm, symmetry-aware orientation error below $8^{\circ}$, height error below 5 mm, and final linear speed below 0.01 m/s after settling. The recorded result is measured from the simulator's physical state, not the commanded endpoint. The independent release check passed 60 tests in 170.018 s, covering geometry/rendering, planning, MPC, stale observations, symmetry, slip scenarios, and full physical execution. This report update adds documentation and figure generation; it does not claim a newly rerun 60-test suite or hosted CI result.
+
+\begin{table*}[t]\centering\small
+\caption{Retained headless family trials: explicit family, seed 5; all four passed}
+\label{tab:families}
+\begin{tabular}{@{}lrrrr@{}}\toprule
+Family & Planar error (mm) & Orientation error (deg) & Simulated duration (s) & Wall time (s) \\\midrule
+\input data/family_rows.tex
+\bottomrule\end{tabular}
+\end{table*}
+
+\subsection{Procedural-family manipulation}
+Table~\ref{tab:families} reports four successes in four retained trials: planar error ranges from 0.50 to 9.57 mm and orientation error from $0.051^{\circ}$ to $1.302^{\circ}$. This is a small regression set, not a statistically established success rate over random objects. Samples span four constrained convex families; no claim about arbitrary meshes, concavity, texture, transparency, or unseen semantic object categories follows.
+
+Specifying a family changes the random sampling sequence relative to the default random-family command. Consequently, \texttt{--object elliptic\_prism --seed 4179554139} is not the same geometry as \texttt{--seed 4179554139}. Reproduction requires the full command as well as the seed. Worker scheduling can change accepted camera delivery and the closed-loop path even for fixed geometry.
+
+\subsection{Recorded execution and actual relative motion}
+The separately recorded execution is an elliptic prism of mass 0.1437 kg and dimensions approximately $60.6\times62.4\times84.6$ mm. The selected cloud grasp has width 60.69 mm, maximum antipodal angle $3.67^{\circ}$, LP score 1.304 N/jaw, and a 6 N force target. Geometric feasibility rejects some analytically favorable candidates; the selected candidate includes a useful axial offset for placement clearance.
+
+Seven motion plans are logged: the six nominal stage connections plus one visual correction. Each is labeled bidirectional RRT, and all shorten to two joint knots in this scene. At simulation time 32.524 s, the detector reports approximately 14.93 mm and $13.54^{\circ}$ of relative change, with anchor NIS 90.31 above 16.81. Jaw change corroborates the event; a force drop does not. This illustrates why normal force alone cannot exclude rolling or attachment change.
+
+A separate audit of the same run computes hand-relative transforms from logged ground-truth object and hand poses. At the nearest 30 Hz samples to anchor and event times, it finds 15.32 mm and $13.41^{\circ}$ of actual relative motion. The anchor sample matches capture time; the event audit sample is 15 ms later. This is evaluation-only corroboration of one event, not an online use of ground truth or a precision/recall study.
+
+Visual endpoint orientation error changes from $13.24^{\circ}$ to $0.61^{\circ}$ after the additional Bi-RRT correction. Final settled ground-truth error is \ShowXY{} mm in the plane and $\ShowRot^{\circ}$ in orientation, with height error 0.027 mm and negligible linear speed. The logged raw jaw-force peak is 35.32 N at initial contact, whereas the two median jaw forces during the 22--55 s carrying interval are 5.97 and 6.09 N. The 6--8 N command range is not a hard constraint on impact contact force; transient overshoot remains a limitation. Figure~\ref{fig:execution} shows force, tracking, and height traces.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\columnwidth]{execution.pdf}
+\caption{Recorded current-stack execution. Raw normal forces include an initial 35.32 N transient, then track near the 6 N target during carrying and vanish after release. The joint-error curve is the maximum absolute reference-tracking error across seven joints at each logged sample. Height is measured from actual object state. Dotted markers denote the force-grasp and release phase transitions.}
+\label{fig:execution}
+\end{figure}
+
+\subsection{MPC tracking and solve-time measurements}
+The isolated tracking trace commands seven simultaneous sinusoids for 4 s, with amplitudes 0.02--0.05 rad and frequencies 0.30--0.60 Hz. Feedback is noiseless simulated joint state. Excluding the first 0.5 s, aggregate position RMSE is $1.717\times10^{-5}$ rad (0.0172 mrad), maximum absolute error is $3.95\times10^{-5}$ rad, and peak motor torque is 40.77 N\,m. Including startup, maximum error is $1.79\times10^{-3}$ rad. Figure~\ref{fig:mpc} preserves the transient rather than hiding it.
+
+For the matching 400-solve trace, QP update-and-solve time is median \MPCMedian{} ms, p95 \MPCPninetyfive{} ms, and maximum \MPCMax{} ms. These intervals exclude mass-matrix extraction, remaining control work, physics, perception, and rendering.
+
+During the recorded integrated execution, 6842 solves have median 0.824 ms, p95 4.313 ms, and maximum 16.982 ms. The maximum exceeds the nominal 10 ms MPC period. Thus nominal simulation scheduling and a fast median do not establish a hard real-time guarantee. CPU/GPU contention and Python orchestration affect wall-clock timing; no hardware deadline certification is claimed.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\columnwidth]{mpc_tracking.pdf}
+\caption{Isolated seven-joint sinusoidal tracking. Top: joint 1 reference and response. Bottom: errors for all seven joints, including startup. The reported steady RMSE excludes the first 0.5 s. This measures simulated joint tracking, not object-placement accuracy or noisy hardware control.}
+\label{fig:mpc}
+\end{figure}
+
+\subsection{Perception, rendering, and end-to-end computation}
+The four headless family trials take approximately 69--75 wall seconds for 62--69 simulated seconds. Their mixed-mode perception medians are approximately 419--625 ms and p95 values 1.54--2.27 s. These reflect expensive search frames and cheaper subsequent updates. They are not the servo period or guaranteed camera throughput.
+
+The recorded run spans \ShowSim{} simulated seconds but takes \ShowWall{} wall seconds with rendering/encoding and concurrent workload. Its video displays the sequence at $1.6\times$ simulation time; the default interactive demo remains slower at $0.6\times$. Video duration, simulated duration, and measured computation time are three different quantities.
+
+Table~\ref{tab:perception} and Fig.~\ref{fig:timing} separate modes within that recorded run. There are 137 valid worker observations across the three modes; invalid observations are excluded from processing percentiles. Snapshot submission every 0.5 simulated seconds does not imply every snapshot is processed or delivered at 2 Hz in wall time. The worker is asynchronous, and processing overlaps other work. Therefore its times cannot be added to controller timings as exclusive wall-time categories. No new exclusive IK/planning-time profile is available; the old cylinder/PD profile is intentionally omitted.
+
+\begin{table}[t]\centering\small
+\caption{Worker processing in the recorded run; valid frames only}
+\label{tab:perception}
+\begin{tabular}{@{}lrrr@{}}\toprule
+Mode & Frames & Median (ms) & p95 (ms) \\\midrule
+\input data/perception_rows.tex
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\columnwidth]{perception_timing.pdf}
+\caption{Actual per-observation worker processing, grouped by mode and plotted against snapshot capture time. Search performs grasp-candidate analysis; held/released modes update existing geometry and pose. The horizontal coordinate is simulation time, while the vertical coordinate is wall-clock processing duration.}
+\label{fig:timing}
+\end{figure}
+
+\subsection{Synthetic filtering and detector behavior}
+The controlled pose trace uses 20 Hz observations with 1 mm per-axis position noise, $0.5^{\circ}$ rotation-vector noise, a single camera outlier at 1.5 s, and a persistent 15 mm/$15^{\circ}$ relative jump at 5 s. Delivery is modeled 200 ms after capture, with each observation paired to its capture-time hand pose.
+
+Before slip, excluding the first 0.5 s and the deliberately corrupted frame, per-component position RMSE decreases from 1.005 to 0.340 mm, approximately 66\%. The isolated outlier causes no event. The persistent jump is confirmed at capture time 5.05 s, or 50 ms after onset; including modeled delivery delay, event availability is 250 ms after onset. Figure~\ref{fig:slip} shows the raw and filtered displacement, both innovation statistics, and uncertainty.
+
+Those latency numbers belong to this synthetic 20 Hz sequence. They cannot be transferred to the integrated camera, which submits snapshots every 0.5 simulated seconds and may drop jobs. One deterministic noise realization does not establish a false-alarm probability, estimator calibration, or detector ROC. Regression tests additionally cover slow creep, symmetry seams, cylinder spin observability, release/regrasp resets, and freshness handling.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\columnwidth]{slip.pdf}
+\caption{Controlled synthetic validation. A single large visual outlier at 1.5 s is rejected; a coherent relative-pose jump begins at 5 s. Orange shading begins at the latched event's capture time, 5.05 s. Innovation scores use logarithmic scale. This experiment's 20 Hz sampling and modeled delivery delay differ from the integrated perception schedule.}
+\label{fig:slip}
+\end{figure}
+
+\section{Limitations and Further Experiments}
+Generalization is presently geometric and deliberately restricted. Flat ends, approximate uniform density, known mass/friction, an initial lying-axis prior, simulator segmentation, and virtual multi-view cameras simplify perception and grasping. A solid proxy is not a hollow cup. Concave objects, arbitrary support faces, compliant materials, real RGB-D artifacts, unknown COM, and physical sensor positioning require additional work.
+
+The friction LP tests finite samples and quasi-static loads. Joint-space RRT paths may rotate the held object through loads outside those samples. Dynamic wrench feasibility or contact-aware trajectory optimization could couple grasp selection more tightly to the actual planned path. Sampled collision checking, overlapping vendor proxies, and disabled self-contact also constrain safety interpretation.
+
+The MPC uses a double-integrator predictor with frozen dynamics inside each QP. It does not optimize contact mode or collision avoidance, and its wall-time outliers exceed the nominal solve period. The estimator uses heuristic covariance and correlated registration priors. Persistent vision bias can resemble slip, normal forces cannot reveal all rolling, and uniform-cylinder spin is unobservable. Default diagnostic alerts do not themselves constitute an active slip-recovery controller.
+
+The reported trials and traces establish implementation checks and illustrative behavior. They do not isolate causality through controlled ablations. Appropriate next studies include many object/planning seeds, friction and mass uncertainty, perception dropout/delay sweeps, PD-versus-MPC comparisons at matched conditions, filter/no-filter and anchor/no-anchor tests, dynamic load screening, improved self-collision geometry, and calibrated real-camera experiments. None is presented as completed evidence here.
+
+\section{Reproducibility and Artifact Organization}
+The Overleaf package contains \texttt{main.tex}, all seven figure assets, data-derived table rows and scalar macros, compact result summaries, a matching joint/synthetic trace, the recorded execution trace, source/data manifests, and regeneration/check scripts. Upload the ZIP, select \texttt{main.tex}, and compile with pdfLaTeX; no external bibliography service or shell escape is needed.
+
+The Python stack was validated with Python 3.11.17, MuJoCo 4.0.1, NumPy 2.4.6, SciPy 1.17.1, and OSQP 1.1.3. Tested direct dependency versions are included in the repository. The initial family-trial summaries do not record a complete hardware inventory; computation times are therefore local measurements, not cross-machine benchmarks. Source hashes identify implementation provenance, not a guarantee of bit-identical asynchronous scheduling.
+
+From the repository root, representative commands are:
+\begingroup\footnotesize
+\begin{verbatim}
+export MUJOCO_GL=egl
+python -m mujoco_demo.demo \
+  --no-gui --seed 4179554139 \
+  --report outputs/run.json
+python -m mujoco_demo.evaluate_objects \
+  --seeds 5 --out outputs/evaluation
+python -m scripts.benchmark_tracking
+python -m scripts.benchmark_slip
+python report/scripts/make_figures.py
+python report/scripts/check_report.py
+\end{verbatim}
+\endgroup
+A seed specifies geometry only in conjunction with its full command. Generated runs, environments, credentials, and historical development artifacts are excluded from the public package. The previous report remains in the local development archive; this document supersedes its description of the active stack.
+
+\section{Conclusion}
+The current system connects rendered point clouds, finite-force grasp optimization, all-stage joint-space Bi-RRT, inverse-dynamics MPC, gripper force feedback, and hand-relative Kalman estimation in one physical manipulation task. The recorded execution demonstrates a persistent attachment-change alert, one visually informed Bi-RRT correction, and a settled placement within 1.71 mm and $0.43^{\circ}$. Small multi-family regressions, isolated controller measurements, and synthetic detector traces make the implementation inspectable while preserving the distinction between simulation integration and broader robustness or hardware guarantees.
+
+\begin{thebibliography}{9}
+\bibitem{course}D. Berenson, ``EECS 465/ROB 422: Introduction to Algorithmic Robotics, Fall 2025,'' University of Michigan. [Online]. Available: \url{https://berenson.robotics.umich.edu/courses/fall2025iar/index.html}. Accessed: Nov. 30, 2026.
+\bibitem{pr2}V. Kumar, ``PR2 MuJoCo models,'' Apache-2.0 source repository. [Online]. Available: \url{https://github.com/vikashplus/pr2}.
+\bibitem{mujoco}MuJoCo Contributors, ``Computation,'' \emph{MuJoCo Documentation}. [Online]. Available: \url{https://mujoco.readthedocs.io/en/stable/computation/index.html}. Accessed: Nov. 30, 2026.
+\bibitem{rrt}S. M. LaValle, ``Rapidly-exploring random trees: A new tool for path planning,'' Iowa State University, Tech. Rep. TR 98-11, 1998. [Online]. Available: \url{https://lavalle.pl/papers/Lav98c.pdf}.
+\bibitem{osqp}OSQP Developers, ``The solver,'' \emph{OSQP Documentation}. [Online]. Available: \url{https://osqp.org/docs/solver/index.html}. Accessed: Nov. 30, 2026.
+\bibitem{sola}J. Sol\`a, ``Quaternion kinematics for the error-state Kalman filter,'' arXiv:1711.02508, 2017. [Online]. Available: \url{https://arxiv.org/abs/1711.02508}.
+\end{thebibliography}
+\end{document}

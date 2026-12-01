@@ -1,0 +1,35 @@
+{
+  "source_sha256": {
+    "mujoco_demo/__init__.py": "9f7f3c4b0d395acbb0db42eedb08f1e770c161f3f95d28e207679684e44fd364",
+    "mujoco_demo/controller.py": "d9756e320fd9757a53e88801cd25908df6a762a08f2ac6c9dd8256d974898206",
+    "mujoco_demo/demo.py": "5dcda24214b244cb13ee479736d84df85eaa40730d5194872b05a41ef269a654",
+    "mujoco_demo/evaluate_objects.py": "596262201900a4e1f6dc55f2e6013a1e779e106cef1c916b6e3244109d6a5b2d",
+    "mujoco_demo/grasp.py": "730845dfa6f19781a5ebb903d32c21b56244bfe606a3189305146733ae0921e0",
+    "mujoco_demo/ik.py": "6c0e2b4dd4e6581254eac20537134045489c77399d3bbb9ee05c5029ea9836ee",
+    "mujoco_demo/mpc.py": "3c01841b0444a89c3f1241bdcadf116774bce73e14beb11693e938d3a8505c20",
+    "mujoco_demo/objects.py": "dff2e76bb9109a5355b1d6286913a8fe38575d776e2cda98915e130f2099b5cf",
+    "mujoco_demo/online_perception.py": "e04d9a3aba89a6d93ffba6424fc4ad01615ca8a0fe49520a230c1afe04b2f5bc",
+    "mujoco_demo/planning.py": "80c6ff9b95340b2b2e51ac2c08238616fd92d607e54d369dad10122bebd5c82b",
+    "mujoco_demo/point_cloud.py": "853febe804546469de03b94e14b4a3674b0406a3fc4babcd7932c3dff792a65e",
+    "mujoco_demo/point_cloud_grasp.py": "ec615da524ed68631523aa17172b9c4a2fca9f6c8378cd8a489679bc4d7105b9",
+    "mujoco_demo/pose_filter.py": "43af5037d771f4e634be387313f46e81290dc7dc300d01b0cd69c67fdea842c9",
+    "mujoco_demo/recording.py": "93288fcd10ea9682b338c3b34c1b5649fcc9a3f25462c7dd5e94d79c43b91654",
+    "mujoco_demo/section_pose.py": "4117446e5d60388af83c495555aa99bd5e131b4fc0ba87e6adcc5beb71071548",
+    "mujoco_demo/trajectory.py": "4d1333d6da390e2e379cb0272bed1fd429b71d312cb7170ae77f0aa633e0cd54"
+  },
+  "data_sha256": {
+    "mpc_tracking.json": "912c1e3cb9689cd2de4fca324cf682c44899a31f938e6bfb85037fffadead8aa",
+    "release_checks.json": "9c0cb5833830d0632a1e64bc74e53b4cc072d44675883891b3a8bb7d8fa39713",
+    "showcase.json": "e3bcd8ed6c61a0d09bdc1a8b8740cbb78f88470039fb667540c3b568b1529302",
+    "showcase_trace.json": "4641b99a69c147dffb579960da79d03d5062ea4745e9761751c63d767716e662",
+    "showcase_truth_audit.json": "27e502ab3ef767da37d2701516ada30f56f705a45d4c642b6cc53242786d93e3",
+    "slip_synthetic.json": "c468a03c4fdaf897f73d9b79504d66bd78bee9114e76114de35465bb8539b42a",
+    "slip_trace.csv": "32134987d53d0e47db9777782eb81409eeb627eda3778cf93396867af97a21de",
+    "slip_trace_metrics.json": "157421c96a216eadcac8663ebf7315d4dddbfe6c464ceaf9ac1f724553566ba2",
+    "system_validation.csv": "eb5e355356d909b46ae7b800340cc9a530bbcc37d53c04608a364840842157b0",
+    "system_validation.json": "9be38d66ef46c790d5e7f0ae102e25b9e6f77e0f229708d18e7d1de59302eb53",
+    "tracking_trace.csv": "eae3370615ead7d94f70959df8734260d35ad2879f381a56ec640f5565fcd472",
+    "tracking_trace_metrics.json": "50b7fec0da2d63134abb5a41a232741127a3a4b3c22fde6ac165af4a90e6d3ae"
+  },
+  "provenance": "Stored physical runs and benchmarks; no new manipulation trials are claimed by this report update. The four-family summary predates release-only presentation cleanup. The separate showcase trace is the current-stack recorded execution."
+}

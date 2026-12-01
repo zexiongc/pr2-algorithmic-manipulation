@@ -68,6 +68,11 @@ velocity references along those paths. Gripper force control runs separately.
 
 [Read the equations and pseudocode →](docs/METHODS.md)
 
+[IEEE report (PDF)](report/main.pdf) · [Overleaf source ZIP](report/overleaf.zip)
+
+The report covers the current stack, seven figures, mathematical formulations,
+full-process pseudocode and measured validation, including contact-force overshoot.
+
 ## Run it
 
 Tested on Linux with Python 3.11, MuJoCo 4.0.1 and an EGL-capable OpenGL driver.
@@ -180,11 +185,12 @@ mujoco_demo/       Simulation, perception, grasping, planning and control
 scripts/          Benchmarks, demo recording and clean-release packaging
 tests/            Unit, rendering and physical execution regressions
 docs/             Methodology, measured results and presentation media
+report/           Compiled IEEE report, LaTeX/Overleaf source and figure scripts
 ```
 
 Generated runs, local environments, credentials and historical development
-artifacts are excluded from the public package. The old report and experiments
-remain in the local ignored archive; they describe earlier versions of the stack.
+artifacts are excluded from the public package. The original report and experiments
+remain in the local ignored archive; the current IEEE report is in `report/`.
 
 ## Credits and license
 

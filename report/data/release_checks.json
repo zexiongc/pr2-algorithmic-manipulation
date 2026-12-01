@@ -1,0 +1,9 @@
+{
+  "python": "3.11.17",
+  "full_suite": {
+    "passed": 60,
+    "elapsed_s": 170.018
+  },
+  "command": "MUJOCO_GL=egl python -m unittest discover -s tests -v",
+  "note": "Linux EGL, local release preparation; GitHub-hosted CI has not run yet."
+}

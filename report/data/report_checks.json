@@ -1,0 +1,16 @@
+{
+  "tex_compilation": "passed",
+  "pages": 10,
+  "figures": 7,
+  "cross_references": "resolved",
+  "overfull_boxes": 0,
+  "family_trials_verified": 4,
+  "recorded_motion_plans_verified": 7,
+  "tracking_rmse_recomputed_rad": 1.7169400121660466e-05,
+  "synthetic_event_times_recomputed_s": [
+    5.050000000000001
+  ],
+  "main_tex_sha256": "cb0ff8b218302d8b6fe2320e71acd8cf28f0d49705c0730b87935d52e8419f44",
+  "main_pdf_sha256": "47ec92909f63affefea7e37df4c1e7b9643eea59968887fbf1aa70cbc07b1614",
+  "note": "Numerical/structural checks supplement visual page inspection. Existing physical test results are identified separately; this report update does not rerun those trials."
+}

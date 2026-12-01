@@ -7,7 +7,7 @@ ROOT=Path(__file__).resolve().parents[1]
 NAME='pr2-algorithmic-manipulation'
 FILES=('README.md','LICENSE','NOTICE','.gitignore','requirements.txt',
        'requirements-tested.txt','pyproject.toml')
-DIRS=('mujoco_demo','tests','scripts','docs','.github')
+DIRS=('mujoco_demo','tests','scripts','docs','report','.github')
 
 
 def release_files():
@@ -15,7 +15,7 @@ def release_files():
         yield ROOT/name
     for name in DIRS:
         for path in sorted((ROOT/name).rglob('*')):
-            if path.is_file() and '__pycache__' not in path.parts and path.suffix not in ('.pyc','.pyo'):
+            if path.is_file() and not any(p in ('__pycache__','build') for p in path.relative_to(ROOT).parts) and path.suffix not in ('.pyc','.pyo'):
                 if path.is_symlink():raise RuntimeError(f'Symlink requires review: {path}')
                 yield path
 

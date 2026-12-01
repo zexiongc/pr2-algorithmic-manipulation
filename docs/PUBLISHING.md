@@ -1,7 +1,8 @@
 # Public release
 
 The release utility uses an explicit allowlist. It includes the active package,
-assets, tests, documentation, small measured summaries and showcase GIF. It
+assets, tests, documentation, the IEEE report and Overleaf source, small
+measured summaries and showcase GIF. It
 excludes the environment, local integration state, credentials, historical code,
 intermediate experiments, LaTeX build products and full generated traces.
 

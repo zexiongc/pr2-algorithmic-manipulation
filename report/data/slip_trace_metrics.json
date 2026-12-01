@@ -1,0 +1,20 @@
+{
+  "scenario": "synthetic capture-time poses, known hand motion, one camera outlier and one persistent relative-pose jump",
+  "source_period_s": 0.05,
+  "delivery_delay_s": 0.2,
+  "delay_handling": "Capture-time hand pose is paired with each delayed measurement.",
+  "measurement_position_sigma_m": 0.001,
+  "measurement_rotation_sigma_deg": 0.5,
+  "slip_start_s": 5.0,
+  "single_outlier_s": 1.5,
+  "event_times_s": [
+    5.050000000000001
+  ],
+  "false_events_before_slip": 0,
+  "source_time_confirmation_latency_s": 0.05000000000000071,
+  "delivery_latency_including_modeled_delay_s": 0.2500000000000009,
+  "no_slip_position_rmse_raw_m": 0.0010053836844037241,
+  "no_slip_position_rmse_filtered_m": 0.00034037673002048187,
+  "rmse_note": "Per-component RMSE before slip, excluding first .5 s and the deliberately corrupted frame.",
+  "scope": "A controlled synthetic trace, not a calibrated real-camera false-alarm probability."
+}

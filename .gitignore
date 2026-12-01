@@ -21,3 +21,9 @@ __pycache__/
 build/
 .pytest_cache/
 .DS_Store
+
+# LaTeX intermediates (the final report and Overleaf ZIP are tracked)
+report/build/
+report/*.aux
+report/*.log
+report/*.out
