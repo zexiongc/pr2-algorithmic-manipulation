@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cylinder point cloud</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#172832;background:#eef3f5}*{box-sizing:border-box}
+body{max-width:1400px;margin:auto;padding:26px}h1{margin:0 0 8px;font-size:26px}p{line-height:1.5}
+.tag{display:inline-block;background:#dbeee8;color:#23604a;padding:5px 10px;border-radius:20px;font-size:13px}
+.grid{display:grid;grid-template-columns:minmax(280px,1fr) minmax(360px,1.5fr);gap:18px;margin-top:20px}
+.card{background:white;border:1px solid #d6e0e5;border-radius:12px;padding:16px;overflow:hidden}
+h2{font-size:16px;margin:0 0 12px}img{width:100%;display:block;border-radius:6px}.thumb{max-height:220px;object-fit:contain;background:#101c26}
+canvas{width:100%;height:510px;display:block;background:#101e2c;border-radius:8px;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px}
+button{border:1px solid #a8bdc9;border-radius:6px;background:#fff;padding:7px 12px;cursor:pointer}
+label{font-size:13px}small{color:#4a6170}dl{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:14px}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+@media(max-width:800px){.grid{grid-template-columns:1fr}body{padding:14px}canvas{height:420px}}
+</style>
+</head>
+<body>
+<h1>Cylinder point cloud</h1>
+<p>Reconstructed from a MuJoCo depth image and geometry segmentation. <span class="tag">Independent observation</span></p>
+<small id="scope">Visible-surface reconstruction; independent of robot execution.</small>
+<div class="grid">
+ <div>
+  <section class="card"><h2>Camera RGB</h2><img id="rgb" alt="MuJoCo camera RGB image"></section>
+  <section class="card" style="margin-top:18px"><h2>Cylinder segmentation mask</h2><img id="mask" class="thumb" alt="Ground-truth cylinder pixel mask"><p><small>Segmentation uses the simulator's geometry ID/type, not learned object recognition.</small></p></section>
+  <section class="card" id="graspPanel" style="margin-top:18px;display:none"><h2>Best sampled friction-cone grasp</h2><p id="graspStatus"></p><dl id="graspMetrics"></dl><small>Normals and contacts come from fused depth points. Mass, friction, uniform-object COM proxy and soft-contact torsion are assumptions. Robot reachability and execution are not checked.</small></section>
+ </div>
+ <section class="card">
+  <h2>Point cloud and grasp contacts</h2><canvas id="cloud" aria-label="Interactive 3D cylinder point cloud"></canvas>
+  <div class="controls"><button id="reset">Reset view</button><label>Point size <input id="size" type="range" min="1" max="5" value="2" step=".5"></label><label><input id="height" type="checkbox"> Color by world height</label><label id="coneControl" style="display:none"><input id="cones" type="checkbox" checked> Friction cones</label><label id="candidateControl" style="display:none"><input id="candidates" type="checkbox"> Other grasp centers</label></div>
+  <p><small>Drag to rotate · scroll to zoom. Coordinates and dimensions are in meters. Axis lines show +X (red), +Y (green), and +Z (blue). Selected contacts are yellow/cyan; the grasp center is purple; the approach is green.</small></p>
+  <dl id="metrics"></dl>
+ </section>
+</div>
+<script type="application/json" id="capture">__CAPTURE_JSON__</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('capture').textContent),m=data.metadata,g=data.grasp_analysis,best=g&&g.selected;
+document.getElementById('scope').textContent=(m.view_count||1)+' camera view(s). '+(g?'Cloud-based grasp screening is shown; no robot motion is commanded.':'Visible surfaces only; no grasp scoring or robot execution.');
+if(g){document.getElementById('graspPanel').style.display='block';document.getElementById('graspStatus').textContent=best?'Best of '+g.evaluated_pair_count+' evaluated pairs ('+g.feasible_pair_count+' load-feasible). This is a finite sampled optimum.':'No feasible grasp under the supplied assumptions.';if(best){for(const [key,value] of [['Center XYZ (m)',best.center_m.map(v=>v.toFixed(4)).join(', ')],['Contact opening',(best.width_m*1000).toFixed(1)+' mm'],['Required normal force',best.required_normal_force_N.toFixed(3)+' N/contact'],['Force budget',g.normal_force_budget_N+' N/contact'],['Friction coefficient',g.assumed_sliding_friction],['Angular margin',best.angular_margin_deg.toFixed(1)+'°'],['Assumed mass',g.assumed_mass_kg+' kg']]){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=key;dd.textContent=value;document.getElementById('graspMetrics').append(dt,dd)}document.getElementById('coneControl').style.display='inline';document.getElementById('candidateControl').style.display='inline'}}
+document.getElementById('rgb').src=data.rgb;document.getElementById('mask').src=data.mask;
+const rows=[['Visible depth pixels',(m.fused_input_point_count||m.raw_point_count).toLocaleString()],['Exported points',m.point_count.toLocaleString()],['Voxel size',(m.voxel_size_m*1000).toFixed(1)+' mm'],['Camera',m.camera],['Depth / RGB resolution',m.width+' × '+m.height],['Capture + reconstruction',m.timing_ms.capture_total_excluding_context_creation_and_output.toFixed(1)+' ms']];
+if(m.evaluation_only)rows.push(['Surface error, 95th percentile',(m.evaluation_only.raw_surface_error_p95_m*1000).toFixed(3)+' mm']);
+for(const [key,value]of rows){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=key;dd.textContent=value;document.getElementById('metrics').append(dt,dd)}
+const canvas=document.getElementById('cloud'),ctx=canvas.getContext('2d'),center=m.bounds_min_m.map((v,i)=>(v+m.bounds_max_m[i])/2),span=Math.max(...m.bounds_max_m.map((v,i)=>v-m.bounds_min_m[i]),best ? .12 : .02);
+if(best)center[2]+=.012;
+let yaw=-.8,pitch=.45,zoom=1,drag=null;
+function project(p,w,h){const v=p.map((v,i)=>(v-center[i])/span),c=Math.cos(yaw),s=Math.sin(yaw),x=c*v[0]-s*v[1],d=s*v[0]+c*v[1],y=Math.cos(pitch)*v[2]-Math.sin(pitch)*d,z=Math.sin(pitch)*v[2]+Math.cos(pitch)*d;const scale=Math.min(w,h)*.7*zoom;return [w/2+x*scale,h/2-y*scale,z]}
+function draw(){const box=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1,w=box.width,h=box.height;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#101e2c';ctx.fillRect(0,0,w,h);
+const pts=data.points.map((p,i)=>({p:project(p,w,h),i})).sort((a,b)=>b.p[2]-a.p[2]),radius=Number(document.getElementById('size').value),byHeight=document.getElementById('height').checked;
+for(const {p,i}of pts){const t=(data.points[i][2]-m.bounds_min_m[2])/(m.bounds_max_m[2]-m.bounds_min_m[2]||1);ctx.fillStyle=byHeight?`hsl(${220-180*t} 75% 60%)`:`rgb(${data.colors[i].join(',')})`;ctx.beginPath();ctx.arc(p[0],p[1],radius,0,2*Math.PI);ctx.fill()}
+function line(a,b,color,width=1){const p=project(a,w,h),q=project(b,w,h);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.stroke()}
+function marker(a,color,label,r=5){const p=project(a,w,h);ctx.fillStyle=color;ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.beginPath();ctx.arc(p[0],p[1],r,0,2*Math.PI);ctx.fill();ctx.stroke();ctx.font='12px system-ui';ctx.fillText(label,p[0]+9,p[1]-9)}
+if(best){if(document.getElementById('candidates').checked)for(const c of g.ranked_candidates.slice(1,25))marker(c.center_m,'#8e9eab','',2);
+if(document.getElementById('cones').checked)for(const l of g.cone_lines||[])line(l.a,l.b,l.contact===0?'#ffd45499':'#59d4ff99');
+const a=best.contacts_m[0],b=best.contacts_m[1],approach=best.approach_direction,back=p=>p.map((v,i)=>v-.05*approach[i]);line(a,b,'#bb8aff',2);line(a,back(a),'#d4dce3',2);line(b,back(b),'#d4dce3',2);line(back(a),back(b),'#d4dce3',3);
+line(best.center_m.map((v,i)=>v-.075*approach[i]),best.center_m.map((v,i)=>v-.025*approach[i]),'#6de6a0',3);
+marker(a,'#ffcf43','C1',6);marker(b,'#40caff','C2',6);marker(best.center_m,'#bf8aff','Best center',5);}
+const origin=center.map((v,i)=>v-span*.65),o=project(origin,w,h);for(let i=0;i<3;i++){const end=origin.slice();end[i]+=span*.3;const q=project(end,w,h);ctx.strokeStyle=['#ff7e7e','#74e3a0','#79baff'][i];ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(o[0],o[1]);ctx.lineTo(q[0],q[1]);ctx.stroke();ctx.font='13px system-ui';ctx.fillText(['X','Y','Z'][i],q[0]+4,q[1]-4)}
+ctx.fillStyle='#b6c8d8';ctx.font='12px system-ui';ctx.fillText(best?'Best sampled grasp · world frame · meters':'Visible surface only · world frame · meters',14,24)}
+canvas.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId)});
+canvas.addEventListener('pointermove',e=>{if(!drag)return;yaw+=(e.clientX-drag[0])*.009;pitch=Math.max(-1.45,Math.min(1.45,pitch+(e.clientY-drag[1])*.009));drag=[e.clientX,e.clientY];draw()});
+canvas.addEventListener('pointerup',()=>drag=null);canvas.addEventListener('pointercancel',()=>drag=null);
+canvas.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.3,Math.min(6,zoom*Math.exp(-e.deltaY*.001)));draw()},{passive:false});
+document.getElementById('reset').onclick=()=>{yaw=-.8;pitch=.45;zoom=1;draw()};for(const id of ['size','height','cones','candidates'])document.getElementById(id).addEventListener('input',draw);new ResizeObserver(draw).observe(canvas);draw();
+</script>
+</body></html>

@@ -1,0 +1,20 @@
+name: Headless simulation tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MUJOCO_GL: egl
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libgles2
+      - run: python -m pip install -r requirements-tested.txt
+      - run: python -m unittest discover -s tests -v

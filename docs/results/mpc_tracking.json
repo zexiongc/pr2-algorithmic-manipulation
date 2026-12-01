@@ -1,0 +1,50 @@
+{
+  "scenario": "seven simultaneous sinusoidal joint references; noiseless MuJoCo state feedback",
+  "duration_s": 4.0,
+  "transient_excluded_s": 0.5,
+  "amplitude_rad": [
+    0.05,
+    0.04,
+    0.04,
+    0.03,
+    0.03,
+    0.02,
+    0.02
+  ],
+  "frequency_hz": [
+    0.3,
+    0.35,
+    0.4,
+    0.45,
+    0.5,
+    0.55,
+    0.6
+  ],
+  "joint_position_rmse_rad": [
+    1.3490489138147303e-05,
+    1.4471991635944587e-05,
+    1.4409142994020523e-05,
+    1.4743029079811382e-05,
+    1.6358504523924288e-05,
+    1.9510368808613923e-05,
+    2.4471428137497822e-05
+  ],
+  "all_joint_rmse_rad": 1.7169400121660466e-05,
+  "max_abs_motor_torque_Nm": 40.76820880434951,
+  "mpc": {
+    "type": "inverse_dynamics_joint_mpc",
+    "horizon_steps": 20,
+    "prediction_step_s": 0.01,
+    "horizon_s": 0.2,
+    "solve_count": 400,
+    "solve_median_ms": 0.7010070003161673,
+    "solve_p95_ms": 0.7430992021909333,
+    "solve_max_ms": 2.261891000671312,
+    "last_status": "solved",
+    "torque_limit_Nm": 150.0,
+    "velocity_limit_rad_s": 1.0,
+    "acceleration_limit_rad_s2": 8.0
+  },
+  "steady_max_abs_error_rad": 3.951675566778515e-05,
+  "including_transient_max_abs_error_rad": 0.0017884156799484476
+}

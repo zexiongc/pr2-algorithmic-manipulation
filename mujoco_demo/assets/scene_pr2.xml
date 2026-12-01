@@ -1,0 +1,75 @@
+<!-- Cup reorient scene using the real Willow Garage PR2 (vikashplus/pr2 MJCF). -->
+<mujoco model="cup_reorient_pr2">
+  <option timestep="0.001" gravity="0 0 -9.81" integrator="implicitfast" iterations="80" cone="elliptic" impratio="10" noslip_iterations="5"/>
+
+  <visual>
+    <headlight diffuse="0.7 0.7 0.7" ambient="0.25 0.25 0.25"/>
+    <global azimuth="145" elevation="-20"/>
+  </visual>
+
+  <include file="pr2_robot.xml"/>
+
+  <asset>
+    <material name="table_mat" rgba="0.55 0.4 0.28 1" reflectance="0.08"/>
+    <material name="cup_mat" rgba="0.78 0.12 0.1 1" reflectance="0.12"/>
+    <material name="marker_mat" rgba="0.15 0.7 0.75 0.45"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0.4 0.2 2.8" dir="0 0 -1" diffuse="0.85 0.85 0.8"/>
+
+    <!-- Table in front of PR2; top at z=0.70 -->
+    <body name="table" pos="0.55 0.12 0.35">
+      <geom name="table_top" type="box" size="0.40 0.35 0.03" pos="0 0 0.32"
+            material="table_mat" friction="1.0 0.01 0.001" contype="1" conaffinity="3"/>
+      <geom name="leg_fl" type="cylinder" size="0.03 0.32" pos=" 0.30  0.25 0" rgba="0.35 0.28 0.2 1" contype="1" conaffinity="3"/>
+      <geom name="leg_fr" type="cylinder" size="0.03 0.32" pos=" 0.30 -0.25 0" rgba="0.35 0.28 0.2 1" contype="1" conaffinity="3"/>
+      <geom name="leg_bl" type="cylinder" size="0.03 0.32" pos="-0.30  0.25 0" rgba="0.35 0.28 0.2 1" contype="1" conaffinity="3"/>
+      <geom name="leg_br" type="cylinder" size="0.03 0.32" pos="-0.30 -0.25 0" rgba="0.35 0.28 0.2 1" contype="1" conaffinity="3"/>
+    </body>
+
+    <geom name="place_marker" type="cylinder" size="0.04 0.002" pos="0.36 0.32 0.703"
+          material="marker_mat" contype="0" conaffinity="0"/>
+
+    <!-- Lying cup near left-arm workspace; freejoint quat +90° X → axis along -Y -->
+    <body name="cup" pos="0.48 0.02 0.731">
+      <freejoint name="cup_free"/>
+      <geom name="cup_geom" type="cylinder" size="0.03 0.04" mass="0.15"
+            material="cup_mat" friction="0.8 0.02 0.002" condim="6" solref="0.01 1" contype="1" conaffinity="3"/>
+      <site name="cup_com" size="0.005" rgba="1 1 0 0.5"/>
+    </body>
+
+    <camera name="demo_cam" pos="1.15 -0.85 1.35" xyaxes="0.75 0.66 0  -0.3 0.35 0.89" fovy="46"/>
+  </worldbody>
+
+  <equality>
+    <joint joint1="torso_lift_joint" polycoef="0.15 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_shoulder_pan_joint" polycoef="0 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_shoulder_lift_joint" polycoef="-0.2 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_upper_arm_roll_joint" polycoef="0 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_elbow_flex_joint" polycoef="-1.2 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_forearm_roll_joint" polycoef="0 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_wrist_flex_joint" polycoef="-0.8 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_wrist_roll_joint" polycoef="0 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_gripper_l_finger_joint" polycoef="0.2 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_gripper_l_finger_tip_joint" polycoef="-0.2 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_gripper_r_finger_joint" polycoef="0.2 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="r_gripper_r_finger_tip_joint" polycoef="-0.2 0 0 0 0" solref="0.005 1" solimp="0.99 0.999 0.0001"/>
+    <joint joint1="l_gripper_l_finger_tip_joint" joint2="l_gripper_l_finger_joint" polycoef="0 -1 0 0 0" solref="0.005 1"/>
+    <joint joint1="l_gripper_r_finger_tip_joint" joint2="l_gripper_r_finger_joint" polycoef="0 -1 0 0 0" solref="0.005 1"/>
+  </equality>
+
+  <keyframe>
+    <!-- Raise the left shoulder enough to clear the tabletop at reset.
+         At shoulder_lift=0.5 the upper arm/elbow penetrate it by ~3.5 cm.
+         Torque motors start at zero; the Python controller supplies gravity
+         compensation. The torso position target matches the locked height. -->
+    <key name="home"
+         qpos="0.15
+               0 -0.2 0 -1.2 0 -0.8 0  0.2 -0.2 0.2 -0.2
+               0.6 0.2 0.0 -1.5 0.0 -0.9 0.0
+               0.45 -0.45 0.45 -0.45
+               0.48 0.02 0.731  0.70710678 0.70710678 0 0"
+         ctrl="0.15 0 0 0 0 0 0 0 0 0 0 0"/>
+  </keyframe>
+</mujoco>
