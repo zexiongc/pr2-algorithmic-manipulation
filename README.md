@@ -1,6 +1,6 @@
 <div align="center">
 
-# PR2 Algorithmic Manipulation Tutotial
+# PR2 Algorithmic Manipulation Tutorial
 
 **From a point cloud to a physically executed pick, reorientation, and placement.**
 
