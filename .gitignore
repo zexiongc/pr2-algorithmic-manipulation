@@ -1,0 +1,23 @@
+# Local environments, private integration state, and credentials
+.venv/
+.env
+.env.*
+.aws/
+.codex/
+.agents/
+*.pem
+*.key
+# Generated artifacts and preserved historical work
+archive/
+outputs/
+demos/
+output/
+dist/
+.release/
+MUJOCO_LOG.TXT
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+.pytest_cache/
+.DS_Store

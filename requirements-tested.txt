@@ -1,0 +1,10 @@
+# Direct dependency versions used for the published validation (Python 3.11).
+# Install with: python -m pip install -r requirements-tested.txt
+numpy==2.4.6
+mujoco==4.0.1
+imageio==2.38.2
+imageio-ffmpeg==0.8.2
+pillow==13.0.0
+scipy==1.17.1
+matplotlib==3.11.2
+osqp==1.1.3

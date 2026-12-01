@@ -1,0 +1,21 @@
+PR2 Algorithmic Manipulation
+
+Educational inspiration: EECS 465 / ROB 422, Introduction to Algorithmic
+Robotics, University of Michigan, Fall 2025, taught by Dmitry Berenson.
+https://berenson.robotics.umich.edu/courses/fall2025iar/index.html
+This is an independent learning project, not an official course release or
+an endorsement by the University of Michigan. No course lecture files or
+assignment solutions are distributed in this release.
+
+PR2 model: https://github.com/vikashplus/pr2
+Copyright 2018 Vikash Kumar. Licensed under Apache License 2.0.
+The upstream LICENSE and original model headers are retained under
+mujoco_demo/assets/third_party/pr2_mjcf/.
+The adapted assets/pr2_robot.xml retains the upstream copyright header.
+Project modifications include collision masks and proxies, motor controls,
+end-effector sites, base placement, and gripper contact configuration.
+The scene, controller and generated object geometry are project additions.
+
+The object families are generated procedurally; no downloaded object dataset
+is included. Python dependencies retain their respective licenses and are
+installed separately.

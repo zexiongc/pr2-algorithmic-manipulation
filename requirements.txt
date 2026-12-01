@@ -1,0 +1,8 @@
+numpy>=2.0,<3
+mujoco>=3.3,<5
+imageio>=2.31,<3
+imageio-ffmpeg>=0.4,<1
+pillow>=10.1
+scipy>=1.13,<2
+matplotlib>=3.8,<4
+osqp>=1.0,<2
