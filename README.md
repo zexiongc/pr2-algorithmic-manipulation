@@ -1,6 +1,6 @@
 <div align="center">
 
-# PR2 Algorithmic Manipulation
+# PR2 Algorithmic Manipulation Tutotial
 
 **From a point cloud to a physically executed pick, reorientation, and placement.**
 
